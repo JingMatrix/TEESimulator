@@ -15,7 +15,7 @@
 
 import { el, clear, disclosure } from "./dom.js";
 import { renderField } from "./field.js";
-import { FIELDS, PROFILE_RE } from "../domain/schema.js";
+import { FIELDS, PROFILE_RE, strongBoxBroken } from "../domain/schema.js";
 import { getPath } from "../domain/path.js";
 
 // Groups render top to bottom. `fold: true` collapses the group behind a disclosure so
@@ -60,6 +60,16 @@ function foldSummary(group, fields, profile, hasErrors) {
   }
   if (hasErrors) nodes.push(el("span", { class: "chip warn small", text: "!" }));
   return nodes;
+}
+
+// Why the StrongBox keybox picker is greyed out: the device-wide policy forces StrongBox broken, so
+// no target app reaches that level and a keybox for it would sign nothing.
+function strongBoxBrokenNote(actions) {
+  return el("p", { class: "field-help" }, [
+    "StrongBox is forced broken for the whole device, so this is not in use. ",
+    el("button", { type: "button", class: "linklike", onclick: () => actions.gotoKeyboxes() }, "Change"),
+    ".",
+  ]);
 }
 
 // What a field left empty will attest, and which of the two sources says it, as the pieces the
@@ -220,6 +230,7 @@ export function renderProfileEditor(host, state, actions) {
     byField.get(k).push(e.msg);
   }
   const errFor = (field) => byField.get(field) || [];
+  const sbBroken = strongBoxBroken(config);
 
   // Header: a back control that closes the drill-in, and the profile's own name as the title —
   // editable in place, which is both where a name belongs and one field fewer in the body.
@@ -278,6 +289,9 @@ export function renderProfileEditor(host, state, actions) {
       // The field whose own box held focus before this render: a patch picker keeps its custom
       // box open while it is being typed in, even when the text passes through "" or a token.
       editing: focus.id === fieldId(name, d.key) + "-v",
+      // The StrongBox keybox is the profile's choice only while the device-wide policy leaves the
+      // level alive; a forced-broken StrongBox takes it over, so the picker greys out.
+      disabledFields: { keyboxStrongBox: sbBroken },
       addApp: (pkg) => actions.onAddApp(name, pkg),
       removeApp: (pkg) => actions.onRemoveApp(name, pkg),
       // The scope widget only shows the current picks and a button that opens the picker;
@@ -298,6 +312,7 @@ export function renderProfileEditor(host, state, actions) {
     };
     const onChange = (path, v) => actions.onFieldChange(name, path, v);
     const fieldEl = renderField(d, value, onChange, ctx);
+    if (d.key === "keyboxStrongBox" && sbBroken) fieldEl.appendChild(strongBoxBrokenNote(actions));
     // The default's value on a line of its own, for the one case nothing else carries it: a
     // default too long to sit greyed inside the box (the 64-character verified boot hash).
     if (cue && cue.value && !inBox && d.type === "text") {
