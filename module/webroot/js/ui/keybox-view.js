@@ -185,6 +185,12 @@ function verdictCard(k) {
     ]),
     el("div", { class: "chips" }, [
       el("span", { class: "chip mono", text: (k.algorithm || "?").toUpperCase() }),
+      // The level this batch key was provisioned for, as written into its certificate (O=TEE /
+      // O=StrongBox). It decides which slot of a profile the keybox belongs in: a TEE keybox signing
+      // a StrongBox attestation leaves a leaf whose issuer contradicts its own record.
+      k.batchLevel
+        ? el("span", { class: "chip", title: "The level this batch key was provisioned for", text: k.batchLevel })
+        : null,
       el("span", { class: "chip", text: (k.chainLength || 0) + (k.chainLength === 1 ? " certificate" : " certificates") }),
       k.linkage === "ok" ? el("span", { class: "chip good", text: "chain links up" }) : null,
       k.linkage === "broken" ? el("span", { class: "chip danger", text: "chain does not link up" }) : null,

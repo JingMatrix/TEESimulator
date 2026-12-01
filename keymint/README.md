@@ -179,6 +179,24 @@ it is also ours — as does StrongBox:
   A device with a real TrustedEnvironment always *offers* StrongBox, but an unlocked dev unit
   may have a broken StrongBox that can't attest — `g_strongbox_ok` (harvested) gates patch at
   the StrongBox level, forcing generation there when it's broken.
+- **Forced-broken StrongBox.** The one call that decides whether StrongBox exists is keystore2's
+  own `IKeystoreService.getSecurityLevel`, served before any KeyMint is reached, so the outgoing
+  hook cannot see it. `PatchKeystoreService` swaps the `onTransact` of keystore2's
+  `IKeystoreService` class (found through servicemanager, in-process; the slot is located as the
+  third of the class's onCreate/onDestroy/onTransact code pointers, since `AIBinder_Class` is
+  private and its layout moves). For a target asking for `STRONGBOX` the request is re-dispatched
+  for `SecurityLevel::KEYSTORE`, which keystore2 never serves, so the error the app receives is
+  keystore2's own. A StrongBox key the target minted earlier is reached through `getKeyEntry`,
+  which resolves the key's recorded KeyMint instance (`keyentry.km_uuid`, the level as a
+  big-endian 16-byte value). For the length of a target's `IKeystoreService` call, a PLT hook on
+  `sqlite3_column_blob` reads a StrongBox `km_uuid` as one no instance carries, so keystore2's own
+  lookup fails as it does when a StrongBox dies. Nothing is written back. Operations through the
+  TEE binder on such a key already fail as on hardware (`INVALID_KEY_BLOB`). An app still holding
+  a StrongBox security-level binder from before the switch reaches keystore2's StrongBox KeyMint
+  proxy; for a target, `HookedTransact` answers every transaction on that proxy with
+  `STATUS_DEAD_OBJECT`, which is what a StrongBox HAL that died under a running keystore2 returns
+  (checked against killing the Pixel's `keymint-citadel`: same SYSTEM_ERROR, same message). The
+  KeyMint layer's refusal of StrongBox key creation stays as a last backstop.
 
 ### Per-level attestation identity
 

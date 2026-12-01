@@ -13,9 +13,9 @@ import org.json.JSONObject
  *
  * Field names mirror control.cpp exactly: top level: type, epoch, bootInfo, profiles bootInfo:
  * verifiedBootKey(b64), verifiedBootHash(b64), moduleHash(b64, optional), deviceLocked,
- * verifiedBootState, strongBoxAvailable, attestVersionTee, attestVersionStrongBox profile: id,
- * keyboxB64, mode, securityLevel(int), osVersion, osPatchLevel, vendorPatchLevel, bootPatchLevel,
- * deviceIds{...}, verifiedBootHash(b64, only when it differs from bootInfo's), packages[], uids[].
+ * verifiedBootState, strongBoxAvailable, attestVersionTee, attestVersionStrongBox,
+ * strongBoxForceBroken profile: id, keyboxB64, keyboxStrongBoxB64 (optional), mode,
+ * securityLevel(int), osVersion, osPatchLevel, vendorPatchLevel, bootPatchLevel, deviceIds{...}, verifiedBootHash(b64, only when it differs from bootInfo's), packages[], uids[].
  * packages[] is every explicit package-name entry verbatim (kept even when not installed, since a
  * name-match still fires on a later install); uids[] is the independent effective caller-uid set
  * (resolved packages + raw uid:N tokens + autoIncludeNewApps expansion, never -1). The router
@@ -67,7 +67,7 @@ object Resolver {
                 // The attestationVersion each level reports: the harvested value on a device that
                 // attested in hardware, a synthesized OS-appropriate one with no working hardware,
                 // or the user's override — all captured by effectiveInt over the synthesized
-                // default. StrongBox reuses the TEE value when it has no hardware.
+                // default. StrongBox has its own rule; see presentedStrongBoxVersion.
                 val effVersion =
                     harvest.effectiveInt(
                         "attestationVersion",
@@ -76,9 +76,11 @@ object Resolver {
                 put("attestVersionTee", effVersion)
                 put(
                     "attestVersionStrongBox",
-                    if (Harvester.noWorkingHardware(harvest)) effVersion
-                    else harvest.strongBoxAttestationVersion,
+                    Harvester.presentedStrongBoxVersion(harvest, effVersion),
                 )
+                // Force a broken StrongBox device-wide: keystore2 reports no StrongBox to target
+                // apps, so no app reaches a level we have no keybox for.
+                put("strongBoxForceBroken", config.strongBox.forceBroken)
             },
         )
 
@@ -154,6 +156,16 @@ object Resolver {
 
         val keyboxBytes = File(Const.DATA_DIR, p.keybox).readBytes()
         o.put("keyboxB64", b64.encodeToString(keyboxBytes))
+
+        // The profile's StrongBox keybox, when it names one: the router builds that level's TA from
+        // it, so the two levels present different batch certificates the way two separately
+        // provisioned secure elements do. Without one the StrongBox level shares the keybox above —
+        // a signer a verifier can read off a single StrongBox leaf, whose issuer would name the TEE
+        // while its own record says StrongBox.
+        if (p.keyboxStrongBox.isNotEmpty()) {
+            val sbBytes = File(Const.DATA_DIR, p.keyboxStrongBox).readBytes()
+            o.put("keyboxStrongBoxB64", b64.encodeToString(sbBytes))
+        }
 
         // Operation mode: "patch" re-signs the real hardware attestation, "generation" mints the
         // whole key in our TA. The router still forces generation for a level whose hardware is
