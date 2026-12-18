@@ -105,17 +105,17 @@ object KeystoreDb {
      * the map's keys are the uids we query for, its values decorate each returned row. Yields one
      * JSON object per key: `{ id, alias, uid, package, state, created?, keybox? }` — `id` is
      * keyentry.id (the handle [deleteKeys] removes by), `keybox` is the signing keybox filename
-     * when the chain could be attributed. Returns an empty list on any failure, when [available] is
-     * false, or when [targets] is empty — never throws.
+     * when the chain could be attributed. An unsupported platform or empty scope has no rows.
+     * A failed read returns null so the caller can distinguish it from a successful empty query.
      */
     @Synchronized
-    fun listKeys(targets: Map<Int, String>): List<JSONObject> {
+    fun listKeys(targets: Map<Int, String>): List<JSONObject>? {
         if (!available() || targets.isEmpty()) return emptyList()
 
         val src = File(KEYSTORE2_DB)
         if (!src.isFile) {
             SystemLogger.warning("KeystoreDb: $KEYSTORE2_DB not present")
-            return emptyList()
+            return null
         }
 
         var db: SQLiteDatabase? = null
@@ -126,7 +126,7 @@ object KeystoreDb {
             query(db, targets)
         } catch (e: Throwable) {
             SystemLogger.warning("KeystoreDb.listKeys: failed", e)
-            emptyList()
+            null
         } finally {
             try {
                 db?.close()
@@ -606,12 +606,12 @@ object KeystoreDb {
         }
     }
 
-    private fun query(db: SQLiteDatabase, targets: Map<Int, String>): List<JSONObject> {
+    private fun query(db: SQLiteDatabase, targets: Map<Int, String>): List<JSONObject>? {
         if (!tableExists(db, "blobentry")) {
             // Without blobentry we cannot tell our keys from anyone else's, and listing every app
-            // key is exactly what we must not do — so surface nothing.
+            // key is exactly what we must not do. Report the read failure without exposing rows.
             SystemLogger.warning("KeystoreDb: no blobentry table; cannot identify our keys")
-            return emptyList()
+            return null
         }
 
         val hasMeta = tableExists(db, "keymetadata")

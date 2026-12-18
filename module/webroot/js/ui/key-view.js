@@ -11,7 +11,7 @@
 //     keys        [{ id, alias, uid, package, state, class, created?, keybox?, keyAlgorithm?, purposes? }] from keystore2's DB
 //     available   true when the daemon could read keystore2's database (API >= 31)
 //     apiLevel    the device SDK_INT the daemon reported (0 before the first fetch)
-//     unavailable true when the daemon key endpoint isn't reachable yet
+//     unavailable true on transport or inventory read failure
 //     loading     true while a fetch is in flight
 //     deleting    true while a delete is in flight
 //     filter      the current filter text
@@ -66,8 +66,8 @@ export function renderKeys(mount, state, handler) {
 
   if (unavailable) {
     mount.appendChild(el("div", { class: "card" }, [el("div", { class: "banner" }, [
-      el("div", { text: "Daemon key capability unavailable." }),
-      el("div", { class: "muted small", text: "The daemon's admin endpoint isn't reachable yet; keys can't be listed." }),
+      el("div", { text: "Stored key inventory unavailable." }),
+      el("div", { class: "muted small", text: "Could not reach the service or read the key database. Try again later." }),
     ])]));
     return;
   }
