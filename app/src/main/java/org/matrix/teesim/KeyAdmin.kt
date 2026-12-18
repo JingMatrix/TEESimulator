@@ -549,8 +549,10 @@ object KeyAdmin {
      */
     private fun keysDb(query: Map<String, String>): JSONObject {
         val targets = targetUidToPackage(query["refresh"] == "1")
+        val rows = KeystoreDb.listKeys(targets)
+            ?: return JSONObject().put("ok", false).put("error", "Stored key inventory unavailable")
         val keys = JSONArray()
-        KeystoreDb.listKeys(targets).forEach { keys.put(it) }
+        rows.forEach { keys.put(it) }
         return JSONObject()
             .put("ok", true)
             .put("available", KeystoreDb.available())

@@ -926,6 +926,7 @@ object Harvester {
     private fun generateAndFetchLeaf(): X509Certificate? =
         tryLeaf(withDeviceIds = true) ?: tryLeaf(withDeviceIds = false)
 
+    @Synchronized
     private fun tryLeaf(withDeviceIds: Boolean, strongBox: Boolean = false): X509Certificate? {
         // A StrongBox probe failing is the expected answer on every device without StrongBox, not
         // a broken TEE: probeStrongBox asks precisely so it can report the absence, and does so on
@@ -934,6 +935,11 @@ object Harvester {
         val lastResort = !withDeviceIds && !strongBox
         return try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            // Do not replace a pre-existing entry, including one left by a failed probe.
+            if (ks.containsAlias(CHECK_ALIAS)) {
+                SystemLogger.warning("Harvester: probe alias is occupied; leaving it untouched")
+                return null
+            }
             val gen =
                 KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
             val challenge = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -949,16 +955,23 @@ object Harvester {
                 builder.setDevicePropertiesAttestationIncluded(true)
             }
             gen.initialize(builder.build())
-            gen.generateKeyPair()
-
+            val created = gen.generateKeyPair().public.encoded ?: return null
+            if (created.isEmpty()) return null
             val chain = ks.getCertificateChain(CHECK_ALIAS)
-            ks.deleteEntry(CHECK_ALIAS) // always clean up
             if (chain.isNullOrEmpty()) {
                 if (lastResort)
                     SystemLogger.warning("Harvester: empty certificate chain (no working TEE?)")
                 null
             } else {
-                chain[0] as X509Certificate
+                val leaf = chain[0] as? X509Certificate ?: return null
+                if (!created.contentEquals(leaf.publicKey.encoded)) return null
+                val current = ks.getCertificate(CHECK_ALIAS)?.publicKey?.encoded
+                if (current == null || !created.contentEquals(current)) {
+                    SystemLogger.warning("Harvester: cannot verify probe key; skipping deletion")
+                    return null
+                }
+                ks.deleteEntry(CHECK_ALIAS)
+                leaf
             }
         } catch (e: Exception) {
             if (lastResort) {
@@ -975,11 +988,7 @@ object Harvester {
                     "Harvester: StrongBox-backed key generation rejected (${e.message})"
                 )
             }
-            try {
-                KeyStore.getInstance("AndroidKeyStore")
-                    .apply { load(null) }
-                    .deleteEntry(CHECK_ALIAS)
-            } catch (ignored: Exception) {}
+            // A failed operation does not establish ownership of an alias.
             null
         }
     }
