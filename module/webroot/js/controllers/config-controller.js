@@ -38,6 +38,7 @@ export function create(mount) {
   let editorHost = null;     // the content element inside the overlay
   let editorOverlay = null;  // { close } from openOverlay
   let openGroups = {};       // per-group disclosure state, { groupId: bool }
+  let customOpen = new Set(); // patch fields held in "custom…" while their input is still blank
   let harvest = null;        // the daemon's harvest record, for the resolution hints
 
   // Scope drill-in state (a second overlay opened ON TOP of the editor). Only one is open
@@ -231,6 +232,11 @@ export function create(mount) {
     // Every entry is { value, source } — the view says which of the two sources a default comes
     // from, and these are the ones this device reports.
     const mine = (value) => ({ value, source: "harvest" });
+    const rawBootHash = eff("verifiedBootHash");
+    const harvestedBootHash =
+      typeof rawBootHash === "string" && /^[0-9a-fA-F]{64}$/.test(rawBootHash) && !/^0{64}$/.test(rawBootHash)
+        ? rawBootHash.toLowerCase()
+        : "";
     const out = {
       // The patch/OS levels have no override layer; Resolver.kt reads them raw too (a
       // fabricated-fallback level is written to the raw record as well). The identity fields do:
@@ -243,17 +249,28 @@ export function create(mount) {
       serial: mine(eff("serial")), imei: mine(eff("imei")),
       meid: mine(eff("meid")), imei2: mine(eff("imei2")),
     };
+    if (harvestedBootHash) {
+      out.verifiedBootHash = { value: harvestedBootHash, source: "harvest", harvestValue: harvestedBootHash };
+    }
     // The daemon resolved the same fields against the profile's keybox, which has the first word on
-    // the ones its provisioningInfo records (and repeats this device's value for the rest). It also
-    // answers for verifiedBootHash, which has no entry above: the daemon's fallback for it (the
-    // harvest's own hash) is not mirrored here, so without this reply the hash field shows no
-    // default.
+    // the ones its provisioningInfo records (and repeats this device's value for the rest). Keep
+    // harvestValue on verifiedBootHash even when the keybox supplies its own hash, so choosing
+    // `harvested` in the editor still shows the hash this device will attest.
     // Only the reply for the keybox this draft names: until the new one arrives, another
     // profile's or the previously picked keybox's values would be shown as this one's.
     const kd = (keyboxDefaults && editing != null &&
       keyboxDefaults.name === getPath(config.profiles[editing], ["keybox"]) &&
       keyboxDefaults.defaults) || null;
-    if (kd) for (const field of Object.keys(kd)) out[field] = kd[field];
+    if (kd) {
+      for (const field of Object.keys(kd)) {
+        out[field] = field === "verifiedBootHash"
+          ? {
+              ...kd[field],
+              harvestValue: harvestedBootHash || (kd[field].source === "harvest" ? kd[field].value : ""),
+            }
+          : kd[field];
+      }
+    }
     return out;
   }
 
@@ -295,7 +312,7 @@ export function create(mount) {
     if (!editing || !editorHost) return;
     renderProfileEditor(
       editorHost,
-      { config, name: editing, errors, keyboxFiles, openGroups, resolved: resolvedLevels(),
+      { config, name: editing, errors, keyboxFiles, openGroups, customOpen, resolved: resolvedLevels(),
         scopeMeta: scopeMeta(), takenBy: takenBy(editing), autoCount: autoCountFor(editing) },
       editorActions);
   }
@@ -304,6 +321,7 @@ export function create(mount) {
   function openEditor(name) {
     if (!config.profiles[name]) return;
     editing = name;
+    customOpen = new Set();
     // Auto-expand the identity disclosure only when the profile already sets an id;
     // the patch/OS levels fold stays closed by default.
     openGroups = {
@@ -333,6 +351,7 @@ export function create(mount) {
       editorActions.onRename(editing, pending);
     }
     editing = null;
+    customOpen = new Set();
     // A keybox can be re-imported under the same name while the editor is closed; ask again on
     // the next open rather than show what the old file stated.
     keyboxDefaults = null;
@@ -767,6 +786,7 @@ export function create(mount) {
     onFieldChange(profile, path, value) {
       const p = config.profiles[profile];
       if (!p) return;
+      if (value !== "" && path.length === 1) customOpen.delete(path[0]);
       setPath(p, path, value);
       dirty = true;
       revalidate();
@@ -774,6 +794,22 @@ export function create(mount) {
       // A different keybox states different things about the device it was provisioned for, so the
       // defaults under every empty field change with it.
       if (path.length === 1 && path[0] === "keybox") fetchKeyboxDefaults(value);
+    },
+
+    onOpenCustom(profile, key, path) {
+      const p = config.profiles[profile];
+      if (!p) return;
+      customOpen.add(key);
+      if (getPath(p, path) !== "") {
+        setPath(p, path, "");
+        dirty = true;
+        revalidate();
+      }
+      renderEditor();
+    },
+
+    onCloseCustom(key) {
+      if (customOpen.delete(key)) renderEditor();
     },
 
     onAddApp(profile, pkg) {

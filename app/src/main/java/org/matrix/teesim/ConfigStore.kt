@@ -39,10 +39,12 @@ object ConfigStore {
         val imei: String,
         val meid: String,
         val imei2: String,
-        // The verified boot hash this profile attests, as 64 hex characters, or empty to take the
-        // default ([ProfileDefaults]). It is the hash the profile's root of trust attests, and
-        // nothing more: the TA's key-encryption key is built without it, so changing it leaves
-        // every key readable.
+        // The verified boot hash this profile attests: "" (default: what the profile's keybox
+        // states, else this device's harvested hash), "keybox" (the same, spelled out),
+        // "harvested" (always this device's harvested hash, ignoring any hash the keybox states),
+        // or 64 hex characters for a custom spoof. It is the hash the profile's root of trust
+        // attests, and nothing more: the TA's key-encryption key is built without it, so changing
+        // it leaves every key readable.
         val verifiedBootHash: String,
         val apps: List<String>,
         // When true, the profile ALSO targets every installed user app (uid >= first app uid) that
@@ -109,14 +111,20 @@ object ConfigStore {
             if (mode != "patch" && mode != "generation")
                 throw ConfigException("profile '$id' has invalid mode '$mode' (patch | generation)")
 
-            // A spoofed verified boot hash is 32 bytes of hex, the shape of the real one: a
-            // malformed value would otherwise reach the TA's root of trust as a short or empty
+            // A verified boot hash entry is empty (default: keybox, else harvested), one of the
+            // two source keywords ("keybox" | "harvested"), or 32 bytes of hex for a custom spoof:
+            // a malformed value would otherwise reach the TA's root of trust as a short or empty
             // OCTET STRING and every chain it signs would be refused for a reason nothing names.
             val bootHash = p.optString("verifiedBootHash", "").trim().lowercase()
-            if (bootHash.isNotEmpty() && !HEX64_RE.matches(bootHash))
+            if (
+                bootHash.isNotEmpty() &&
+                    bootHash != "keybox" &&
+                    bootHash != "harvested" &&
+                    !HEX64_RE.matches(bootHash)
+            )
                 throw ConfigException(
-                    "profile '$id' has an invalid verifiedBootHash '$bootHash' (64 hex characters, " +
-                        "or empty to attest what the keybox or this device states)"
+                    "profile '$id' has an invalid verifiedBootHash '$bootHash' (\"keybox\", " +
+                        "\"harvested\", 64 hex characters, or empty for the default)"
                 )
             // The all-zero hash is what a device with no verified boot reports, and attestation is
             // refused for it — the one value this field cannot usefully hold. Refusing it here also

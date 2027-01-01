@@ -73,13 +73,29 @@ function foldSummary(group, fields, profile, hasErrors) {
 // the OS because the leaf never carries it). When neither has it, the tag reads "omitted": the
 // attestation leaves that id out.
 //
-// `resolved[key]` is { value, source }; source is "keybox" or "harvest".
-function defaultCue(d, value, resolved) {
-  if (!Object.prototype.hasOwnProperty.call(resolved, d.key)) return null;
+// `resolved[key]` is { value, source, harvestValue? }; source is "keybox" or "harvest".
+function defaultCue(d, value, resolved, customActive = false) {
   const v = value == null ? "" : String(value).trim();
+  if (customActive) {
+    return { tag: { text: "custom", kind: "custom", title: "Stated by this profile." } };
+  }
+  if (d.key === "verifiedBootHash" && v === "harvested") {
+    const rd = resolved[d.key] || {};
+    const hv = rd.harvestValue || (rd.source === "harvest" ? rd.value : "") || "";
+    return {
+      value: hv ? humanDefault(d, hv) : "",
+      tag: {
+        text: "harvested",
+        kind: "",
+        title: "Pinned to this device's harvested hash, ignoring any hash in the keybox.",
+      },
+    };
+  }
+  if (!Object.prototype.hasOwnProperty.call(resolved, d.key)) return null;
+  const isDefault = v === "" || (!!d.defaultToken && v === d.defaultToken);
   // A field the profile states itself takes neither default, and says so in the same place the
   // other two are named.
-  if (v !== "") {
+  if (!isDefault) {
     return { tag: { text: "custom", kind: "custom", title: "Stated by this profile." } };
   }
   const rd = resolved[d.key] || {};
@@ -208,7 +224,7 @@ export function renderProfileEditor(host, state, actions) {
   const typed = typing && typing === document.activeElement ? typing.value : null;
   clear(host);
 
-  const { config, name, errors = [], keyboxFiles = [], openGroups = {}, resolved = {}, scopeMeta = null, takenBy = {}, autoCount = 0 } = state;
+  const { config, name, errors = [], keyboxFiles = [], openGroups = {}, customOpen = new Set(), resolved = {}, scopeMeta = null, takenBy = {}, autoCount = 0 } = state;
   const profile = config.profiles[name];
   if (!profile) { actions.onClose(); return; }
 
@@ -265,9 +281,12 @@ export function renderProfileEditor(host, state, actions) {
   // too long to sit in one.
   const makeField = (d) => {
     const value = getPath(profile, d.path);
-    const cue = defaultCue(d, value, resolved);
-    const inBox = d.type === "text" && cue && cue.value && cue.value.length <= INLINE_DEFAULT_MAX;
-    const fallback = resolved[d.key] ? humanDefault(d, resolved[d.key].value) : "";
+    const editingField = focus.id === fieldId(name, d.key) + "-v";
+    const isCustomOpen = customOpen.has(d.key);
+    const cue = defaultCue(d, value, resolved, editingField || isCustomOpen);
+    const longCue = !!(cue && cue.value && cue.value.length > INLINE_DEFAULT_MAX);
+    const inBox = d.type === "text" && !!(cue && cue.value) && !longCue;
+    const fallback = (cue && cue.value) || (resolved[d.key] ? humanDefault(d, resolved[d.key].value) : "");
     const ctx = {
       id: fieldId(name, d.key), keyboxFiles,
       tag: cue ? cue.tag : null,
@@ -277,7 +296,10 @@ export function renderProfileEditor(host, state, actions) {
       defaultValue: fallback,
       // The field whose own box held focus before this render: a patch picker keeps its custom
       // box open while it is being typed in, even when the text passes through "" or a token.
-      editing: focus.id === fieldId(name, d.key) + "-v",
+      editing: editingField,
+      customOpen: isCustomOpen,
+      onOpenCustom: () => actions.onOpenCustom && actions.onOpenCustom(name, d.key, d.path),
+      onCloseCustom: () => actions.onCloseCustom && actions.onCloseCustom(d.key),
       addApp: (pkg) => actions.onAddApp(name, pkg),
       removeApp: (pkg) => actions.onRemoveApp(name, pkg),
       // The scope widget only shows the current picks and a button that opens the picker;
@@ -298,9 +320,9 @@ export function renderProfileEditor(host, state, actions) {
     };
     const onChange = (path, v) => actions.onFieldChange(name, path, v);
     const fieldEl = renderField(d, value, onChange, ctx);
-    // The default's value on a line of its own, for the one case nothing else carries it: a
-    // default too long to sit greyed inside the box (the 64-character verified boot hash).
-    if (cue && cue.value && !inBox && d.type === "text") {
+    // The resolved value on a line of its own when it is too long to sit inside the control (the
+    // 64-character verified boot hash, whether taking the keybox's or pinned to harvested).
+    if (longCue) {
       fieldEl.appendChild(el("div", {
         class: "field-help resolve-hint" + (cue.tag.kind === "keybox" ? " from-keybox" : ""),
         text: cue.value,

@@ -59,9 +59,11 @@ export const PATCH_RE = /^(today|no|harvested|system_property|(\d{4}|YYYY)-(0[1-
 export const OSVER_RE = /^(harvested|system_property|\d+(\.\d+){0,2})$/;
 // Per-profile operation mode.
 export const MODE_RE = /^(patch|generation)$/;
-// A spoofed verified boot hash: SHA-256 as 64 hex characters, the shape of the real one. Empty
-// means the default -- what the profile's keybox states, else what this device harvested.
-export const HASH_RE = /^[0-9a-fA-F]{64}$/;
+// Source choice or spoofed verified boot hash: empty means the default (what the profile's
+// keybox states, else what this device harvested); `keybox` spells that out explicitly;
+// `harvested` always uses this device's harvested hash even when the keybox states one; or 64
+// hex characters for a custom spoof.
+export const HASH_RE = /^(keybox|harvested|[0-9a-fA-F]{64})$/;
 
 // Field descriptors, in render order. Each one is:
 //   key      unique id, also the inline-error key
@@ -71,6 +73,10 @@ export const HASH_RE = /^[0-9a-fA-F]{64}$/;
 //   group    which fieldset it renders under
 //   type     which widget renders it (see ui/field.js)
 //   picks    quick-pick tokens for a 'patch' field; `seed` is what its "custom…" box opens on
+//   defaultToken  optional spelled-out synonym of "" for a 'patch' field (maps to the default option)
+//   defaultLabel  optional label for the "" option on a 'patch' field (when the resolved value is
+//                 too long to sit inside the <select>, e.g. a 64-character hash)
+//   customPlaceholder  optional placeholder for a 'patch' field's "custom…" text box
 //   options  choices for a 'select' / 'segment'
 //   optionLabels, optionHelp  a 'segment' choice's button text and its one-line meaning
 //   default  value emptyProfile() seeds
@@ -149,11 +155,13 @@ export const FIELDS = [
     picks: ["system_property"], seed: "16.0.0",
   },
   // No help line: it sits among the identity fields, which carry none, and the cue beside it
-  // already names the value it takes when left empty. What spoofing it costs a generation-mode
-  // profile (its stored blobs are keyed by this hash) is in the README, not in the form.
+  // already names the resolved value and its source (keybox or harvested). Choosing `harvested`
+  // keeps this device's own hash even when an RKP keybox carries one in provisioningInfo.
   {
     key: "verifiedBootHash", path: ["verifiedBootHash"], label: "Verified boot hash",
-    group: "identity", type: "text", re: HASH_RE, required: false, default: "",
+    group: "identity", type: "patch", re: HASH_RE, required: false, default: "",
+    picks: ["harvested"], defaultToken: "keybox", defaultLabel: "default — keybox, else harvested",
+    seed: "", customPlaceholder: "64 hex characters",
   },
   // --- targeting ----------------------------------------------------------
   {
