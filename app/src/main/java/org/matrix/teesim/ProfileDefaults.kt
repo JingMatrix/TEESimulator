@@ -77,16 +77,22 @@ object ProfileDefaults {
         }
 
     /**
-     * The value profile [p] presents for [field]: its own when it names one, else the default. A
-     * blank result means neither source has it, which declines that field.
+     * The value profile [p] presents for a plain device-id [field]: its own when it names one, else
+     * the default. A blank result means neither source has it, which declines that field.
+     * `verifiedBootHash` carries source keywords (`keybox`, `harvested`) and goes through
+     * [bootHash] instead.
      */
     fun effective(p: ConfigStore.ProfileConfig, field: String, defaults: Map<String, Default>) =
         own(p, field).ifBlank { defaults[field]?.value ?: "" }
 
     /**
-     * The verified boot hash profile [p] attests: its own spoof, else the keybox's, else this
-     * device's. Always 32 real bytes — the harvest's own fallback guarantees the last of those is
-     * never the all-zero value an unlocked bootloader reports.
+     * The verified boot hash profile [p] attests:
+     * - `harvested` forces this device's harvested hash, ignoring any hash the keybox states;
+     * - `keybox` or empty takes the keybox's hash when it states one, else this device's;
+     * - 64 hex characters attests that explicit spoof.
+     *
+     * Always 32 real bytes — the harvest's own fallback guarantees the last of those is never the
+     * all-zero value an unlocked bootloader reports.
      */
     fun bootHash(p: ConfigStore.ProfileConfig, harvest: Harvester.Record): ByteArray =
         bootHash(p, harvest, of(p.keybox, harvest))
@@ -96,10 +102,18 @@ object ProfileDefaults {
         p: ConfigStore.ProfileConfig,
         harvest: Harvester.Record,
         defaults: Map<String, Default>,
-    ): ByteArray =
-        hexBytes32(effective(p, "verifiedBootHash", defaults)) ?: harvest.effectiveBootHash()
+    ): ByteArray {
+        val raw = p.verifiedBootHash.trim()
+        return when {
+            raw.equals("harvested", ignoreCase = true) -> harvest.effectiveBootHash()
+            raw.isEmpty() || raw.equals("keybox", ignoreCase = true) ->
+                defaults["verifiedBootHash"]?.value?.let(::hexBytes32)
+                    ?: harvest.effectiveBootHash()
+            else -> hexBytes32(raw) ?: harvest.effectiveBootHash()
+        }
+    }
 
-    /** What the profile itself says for [field], before any default. */
+    /** What the profile itself says for a plain device-id [field], before any default. */
     private fun own(p: ConfigStore.ProfileConfig, field: String): String =
         when (field) {
             "brand" -> p.brand
@@ -111,7 +125,6 @@ object ProfileDefaults {
             "imei" -> p.imei
             "imei2" -> p.imei2
             "meid" -> p.meid
-            "verifiedBootHash" -> p.verifiedBootHash
             else -> ""
         }
 

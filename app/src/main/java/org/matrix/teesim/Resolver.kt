@@ -195,8 +195,9 @@ object Resolver {
         if (ids.length() > 0) o.put("deviceIds", ids)
 
         // The root of trust this profile attests, when it is not the device-wide one in bootInfo: a
-        // spoof the profile names, or the hash its keybox states. Attested only: the TA's
-        // key-encryption key does not depend on it, so keys survive a change to it.
+        // spoof the profile names, or the hash its keybox states (unless the profile pins
+        // verifiedBootHash to "harvested"). Attested only: the TA's key-encryption key does not
+        // depend on it, so keys survive a change to it.
         val bootHash = ProfileDefaults.bootHash(p, harvest, defaults)
         if (!bootHash.contentEquals(harvest.effectiveBootHash())) {
             o.put("verifiedBootHash", b64.encodeToString(bootHash))

@@ -126,13 +126,17 @@ function patchWidget(d, value, onChange, ctx) {
   // taking, so there is something to edit rather than an empty field.
   const v = value == null ? "" : String(value);
   const picks = (d.picks || ["system_property", "today", "no"]).map(resolvePick);
+  const isDefault = v === "" || (!!d.defaultToken && v === d.defaultToken);
   const onPick = picks.some((p) => p.value === v);
   // ctx.editing: the box held focus before this render, so it stays even when what was typed is
   // momentarily "" or a pick's token — closing it would take the keyboard away mid-word.
-  const custom = (v !== "" && !onPick) || !!ctx.editing;
+  // ctx.customOpen: "custom…" was chosen while no seed was available (e.g. daemon offline), so
+  // keep the blank box open until a non-custom option is picked.
+  const custom = (!isDefault && !onPick) || !!ctx.editing || !!ctx.customOpen;
 
+  const defaultLabel = d.defaultLabel || (ctx.defaultValue ? "default — " + ctx.defaultValue : "default");
   const options = [
-    { value: "", label: ctx.defaultValue ? "default — " + ctx.defaultValue : "default" },
+    { value: "", label: defaultLabel },
     ...picks,
     { value: CUSTOM, label: "custom…" },
   ];
@@ -143,17 +147,34 @@ function patchWidget(d, value, onChange, ctx) {
     id: ctx.id, class: "input",
     onchange: (e) => {
       // "custom…" is not a value: it writes the seed, and the box that then appears is left
-      // unfocused, since a keyboard here would cover the field it belongs to.
-      const next = e.target.value === CUSTOM ? customSeed(d, picks, ctx) : e.target.value;
+      // unfocused, since a keyboard here would cover the field it belongs to. When no seed is
+      // available (e.g. a hash field with the daemon unreachable), ask the controller to hold the
+      // blank box open instead.
+      if (e.target.value === CUSTOM) {
+        const next = customSeed(d, picks, ctx);
+        if (next) {
+          if (next !== v) onChange(d.path, next);
+        } else if (ctx.onOpenCustom) {
+          ctx.onOpenCustom();
+        }
+        return;
+      }
+      if (ctx.onCloseCustom) ctx.onCloseCustom();
+      const next = e.target.value;
       if (next === v) return;
       onChange(d.path, next);
     },
   }, options.map((o) => el("option", {
-    value: o.value, selected: o.value === CUSTOM ? custom : o.value === v, text: o.label,
+    value: o.value,
+    selected: o.value === CUSTOM ? custom : !custom && (o.value === "" ? isDefault : o.value === v),
+    text: o.label,
   })));
 
   const box = custom
-    ? textWidget(d, v, onChange, { ...ctx, id: ctx.id + "-v", ariaLabel: d.label + " (custom value)" })
+    ? textWidget(d, v, onChange, {
+        ...ctx, id: ctx.id + "-v", placeholder: d.customPlaceholder || "", tag: null,
+        ariaLabel: d.label + " (custom value)",
+      })
     : null;
   return el("div", { class: "patch" }, [picker(select), box]);
 }
@@ -171,12 +192,12 @@ function resolvePick(token) {
   return { label: token, value: token };
 }
 
-// What "custom…" opens the box on: the default the field was taking (a harvested date or OS
-// version — never an option's own token, or the field would still read as resting on that one),
-// else the descriptor's template, which the daemon resolves against today's calendar.
+// What "custom…" opens the box on: the default the field was taking (a harvested date, OS
+// version, or boot hash — never an option's own token, or the field would still read as resting on
+// that one), else the descriptor's template, which the daemon resolves against today's calendar.
 function customSeed(d, picks, ctx) {
   const seed = ctx.defaultValue || "";
-  const isToken = picks.some((p) => p.value === seed);
+  const isToken = seed === d.defaultToken || picks.some((p) => p.value === seed);
   if (seed && !isToken && (!d.re || d.re.test(seed))) return seed;
   return d.seed || "";
 }

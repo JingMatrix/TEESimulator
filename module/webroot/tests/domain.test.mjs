@@ -241,8 +241,8 @@ const cases = [
   [PATCH_RE, ["today", "no", "harvested", "system_property", "2024-01", "2024-12", "2024-01-15", "2024-12-31", "YYYY-MM", "YYYY-MM-05", "YYYY-MM-DD"], ["2024", "2024-1", "2024-1-1", "yesterday", "", "2024-00", "2024-13", "2024-01-00", "2024-01-32", "2024-13-01", "MM-05", "YYYY-13-01"]],
   [OSVER_RE, ["harvested", "system_property", "16", "16.0", "16.0.0", "160000"], ["16.0.0.0", "v16", "", "16."]],
   [MODE_RE, ["patch", "generation"], ["", "Patch", "GENERATION", "patched", "gen", "auto"]],
-  [HASH_RE, ["0".repeat(64), "f".repeat(64), "F".repeat(64), "4d7dbe175510629ec6b2e9b725dfbc7fd54199cbae8058f0a8ee1eb61ab2fa65"],
-    ["", "0".repeat(63), "0".repeat(65), "g".repeat(64), "0x" + "0".repeat(62), " " + "0".repeat(64)]],
+  [HASH_RE, ["keybox", "harvested", "0".repeat(64), "f".repeat(64), "F".repeat(64), "4d7dbe175510629ec6b2e9b725dfbc7fd54199cbae8058f0a8ee1eb61ab2fa65"],
+    ["", "KEYBOX", "HARVESTED", "auto", "device", "0".repeat(63), "0".repeat(65), "g".repeat(64), "0x" + "0".repeat(62), " " + "0".repeat(64)]],
 ];
 for (const [re, good, bad] of cases) {
   test(`regex ${re} accepts its allowed set`, () => {
@@ -253,10 +253,16 @@ for (const [re, good, bad] of cases) {
   });
 }
 
-test("validateProfile rejects an all-zero verified boot hash, as the daemon does", () => {
+test("validateProfile accepts verifiedBootHash source choices and rejects invalid values", () => {
   const p = validProfile();
-  p.verifiedBootHash = "0".repeat(64);
-  assert.ok(validateProfile("default", p).some((e) => e.field === "verifiedBootHash"));
-  p.verifiedBootHash = "f".repeat(64);
-  assert.ok(!validateProfile("default", p).some((e) => e.field === "verifiedBootHash"));
+  for (const ok of ["", "keybox", "harvested", "f".repeat(64)]) {
+    p.verifiedBootHash = ok;
+    assert.ok(!validateProfile("default", p).some((e) => e.field === "verifiedBootHash"),
+      `expected verifiedBootHash=${JSON.stringify(ok)} to be valid`);
+  }
+  for (const bad of ["0".repeat(64), "auto", "KEYBOX", "f".repeat(63)]) {
+    p.verifiedBootHash = bad;
+    assert.ok(validateProfile("default", p).some((e) => e.field === "verifiedBootHash"),
+      `expected verifiedBootHash=${JSON.stringify(bad)} to be rejected`);
+  }
 });
